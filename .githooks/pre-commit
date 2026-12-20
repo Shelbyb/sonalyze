@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 set -e
 
+# 0. Only the owner (or dependabot) may author or commit. See AGENTS.md.
+#    Matches the noreply address so the owner's name can vary.
+ALLOWED_IDENT='<(4430155\+Shelbyb@users\.noreply\.github\.com|49699333\+dependabot\[bot\]@users\.noreply\.github\.com)>$'
+AUTHOR_IDENT=$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)
+COMMITTER_IDENT=$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)
+for ident in "$AUTHOR_IDENT" "$COMMITTER_IDENT"; do
+  # strip the trailing " <timestamp> <tz>" git appends to the ident
+  addr=$(printf '%s' "$ident" | sed -E 's/ [0-9]+ [+-][0-9]{4}$//')
+  if ! printf '%s' "$addr" | grep -Eq "$ALLOWED_IDENT"; then
+    echo "❌ [pre-commit] Author or committer is not the repository owner: $addr" >&2
+    echo "   Set your identity to the owner's GitHub noreply address, for example:" >&2
+    echo "     git config user.name 'Shelby' && git config user.email '4430155+Shelbyb@users.noreply.github.com'" >&2
+    echo "   Only the owner and dependabot may be contributors (AGENTS.md)." >&2
+    exit 1
+  fi
+done
+echo "   ✅ Author and committer are the repository owner"
+
 echo "🔍 [pre-commit] Running pre-commit validation checks..."
 
 # 1. Enforce Node.js and npm version requirements

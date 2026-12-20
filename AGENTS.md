@@ -1,5 +1,26 @@
 # Agent Guidelines for Sonalyze
 
+## Authorship and contributors (mandatory)
+
+- The only authors, committers, and contributors of this repository are the owner (Shelby) and dependabot.
+- No agent, assistant, or AI tool may be a co-author, author, committer, or contributor. This includes `Co-authored-by:`, `Co-developed-by:`, `Assisted-by:`, `Claude-Session:`, and "Generated with ..." or "🤖" footers in commit messages, PR titles and descriptions, code comments, and files.
+- Commit with the owner's identity only: `Shelby <4430155+Shelbyb@users.noreply.github.com>`.
+- This applies to any AI or bot, named or not. The examples below are not exhaustive:
+  - Claude, Claude Code, Anthropic
+  - Junie, junie-agent (JetBrains)
+  - GitHub Copilot, Copilot Workspace
+  - Cursor
+  - Windsurf, Codeium
+  - Devin (Cognition)
+  - Aider
+  - Gemini, Google Jules
+  - ChatGPT, OpenAI, OpenAI Codex
+  - Amazon Q Developer, CodeWhisperer
+  - Tabnine
+  - Sourcegraph Cody
+  - Replit Agent
+- Enforced locally by `.githooks/pre-commit` (rejects a non-owner author or committer) and `.githooks/commit-msg` (rejects AI co-author and attribution lines). Do not bypass them with `--no-verify`.
+
 ## Mandatory Daywalker SDK Licensing & Security Requirement
 
 `@shelbyb/daywalker-sdk` is a mandatory licensing, authorization, and security requirement for the Sonalyze application. It must remain intact and actively enforced at all times with the exact pinned version (`0.18.1`).

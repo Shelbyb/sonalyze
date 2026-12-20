@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Rejects AI and bot attribution in commit messages. Only the owner and
+# dependabot may be contributors; see AGENTS.md ("Authorship and contributors").
+set -e
+
+MSG_FILE="$1"
+
+# Matches co-author and attribution trailers, and generated-by footers, for
+# any AI tool or agent, not only the names listed here.
+PATTERN='^[[:space:]]*(co-authored-by|co-developed-by|assisted-by|claude-session|generated-by|generated with|authored-by|pair-programmed-with|with-help-from):|generated with \[|🤖 generated|noreply@anthropic\.com|claude\.ai/code|\b(claude( code)?|junie|junie-agent|github copilot|copilot|cursor|windsurf|codeium|devin|aider|gemini|jules|chatgpt|openai|codex|amazon q|tabnine|sourcegraph cody|replit agent|anthropic)\b.*<'
+
+if grep -iEq "$PATTERN" "$MSG_FILE"; then
+  echo "❌ [commit-msg] Commit message names an AI tool or agent as a contributor or attribution." >&2
+  echo "   Only the repository owner and dependabot may be contributors (AGENTS.md)." >&2
+  echo "   Offending lines:" >&2
+  grep -iE "$PATTERN" "$MSG_FILE" | sed 's/^/     /' >&2
+  echo "   Remove those lines and commit again." >&2
+  exit 1
+fi
