@@ -104,6 +104,7 @@ const seeds = [{ name: 'Seed Song', artist: 'Seed Artist', spotifyId: 'sp_seed' 
 
 describe('playlist generator (Last.fm based)', () => {
   beforeEach(() => {
+    process.env.LASTFM_API_KEY = 'test-key';
     clearLastFmCache();
     clearSpotifyCache();
     vi.restoreAllMocks();

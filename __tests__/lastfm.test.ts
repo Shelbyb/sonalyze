@@ -12,11 +12,13 @@ import {
 
 describe('Last.fm Client & Acoustic Intelligence', () => {
   beforeEach(() => {
+    process.env.LASTFM_API_KEY = 'test-key';
     clearLastFmCache();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
+    delete process.env.LASTFM_API_KEY;
     vi.restoreAllMocks();
   });
 

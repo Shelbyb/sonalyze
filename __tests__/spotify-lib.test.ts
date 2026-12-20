@@ -26,11 +26,13 @@ import {
 
 describe('Spotify API Client & Cache Layer', () => {
   beforeEach(() => {
+    process.env.LASTFM_API_KEY = 'test-key';
     clearSpotifyCache();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
+    delete process.env.LASTFM_API_KEY;
     vi.restoreAllMocks();
   });
 
