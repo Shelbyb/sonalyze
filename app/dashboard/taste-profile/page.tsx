@@ -1,42 +1,361 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { Suspense, startTransition, useMemo, useState } from 'react';
 import {
-  BarChart,
   Bar,
-  XAxis,
-  YAxis,
-  ResponsiveContainer,
+  BarChart,
+  Cell,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  PolarAngleAxis,
+  PolarGrid,
   Radar,
   RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  Cell,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
 } from 'recharts';
-import { Share2, Check, Sparkles, Activity } from 'lucide-react';
-import {
-  getTopArtists,
-  getTopTracks,
-  getSeveralAudioFeatures,
-  SpotifyApiError,
-} from '@/lib/spotify';
+import { Share2, Sparkles } from 'lucide-react';
+import { getTopArtists, getTopTracks } from '@/lib/spotify';
 import type { TimeRange } from '@/types/spotify';
 import PageHeader from '@/components/PageHeader';
 import TimeRangeTabs from '@/components/TimeRangeTabs';
-import { LoadingState, ErrorState } from '@/components/StateViews';
+import TasteShareModal from '@/components/TasteShareModal';
+import ChartBoundary, { ChartSkeleton } from '@/components/ChartBoundary';
 import { useSpotifyToken, useUserStore } from '@/hooks';
 import { getArtistTopTags } from '@/lib/lastfm';
+import {
+  archetypeFor,
+  buildTasteMetrics,
+  type FeatureAverages,
+  type TasteMetrics,
+  type TrackPoint,
+} from '@/lib/taste-metrics';
+import { createResource, type Resource } from '@/lib/suspense-resource';
+import type { ShareCardData } from '@/lib/taste-share-image';
 
 const GREEN_SHADES = ['#1ed760', '#1db954', '#17a34a', '#0f7a37', '#0a5c2a', '#083f1c'];
+const AMBER = '#f5a524';
+const BLUE = '#7ab8ff';
+const PINK = '#e879a6';
 
-const FEATURE_KEYS: { key: string; label: string }[] = [
-  { key: 'danceability', label: 'Dance' },
-  { key: 'energy', label: 'Energy' },
-  { key: 'valence', label: 'Positivity' },
-  { key: 'acousticness', label: 'Acoustic' },
-  { key: 'instrumentalness', label: 'Instrumental' },
-  { key: 'liveness', label: 'Liveness' },
+const RANGES: { key: TimeRange; label: string; short: string }[] = [
+  { key: 'short_term', label: 'Last 4 Weeks', short: '4 wks' },
+  { key: 'medium_term', label: 'Last 6 Months', short: '6 mo' },
+  { key: 'long_term', label: 'All Time', short: 'All time' },
 ];
+
+const FEATURES: { key: keyof FeatureAverages; label: string }[] = [
+  { key: 'energy', label: 'Energy' },
+  { key: 'dance', label: 'Dance' },
+  { key: 'positivity', label: 'Positivity' },
+  { key: 'acoustic', label: 'Acoustic' },
+];
+
+const rangeLabel = (r: TimeRange) => RANGES.find((x) => x.key === r)?.label ?? '';
+
+type GenreData = { genres: { genre: string; count: number }[]; artistNames: string[] };
+type AllMetrics = Record<TimeRange, TasteMetrics>;
+
+/** Top genres for one range. Spotify has deprecated artist genres, so gaps are filled from Last.fm tags. */
+async function loadGenres(token: string, range: TimeRange): Promise<GenreData> {
+  const res = await getTopArtists(token, range, 50);
+  const counts: Record<string, number> = {};
+  const missing: string[] = [];
+  res.items.forEach((artist) => {
+    if (artist.genres?.length) {
+      artist.genres.forEach((g) => {
+        counts[g] = (counts[g] ?? 0) + 1;
+      });
+    } else {
+      missing.push(artist.name);
+    }
+  });
+  if (missing.length) {
+    const lastFmTags = await Promise.all(
+      missing.slice(0, 25).map((name) => getArtistTopTags(name)),
+    );
+    lastFmTags.forEach((tags) => {
+      tags.slice(0, 5).forEach((t) => {
+        counts[t.name] = (counts[t.name] ?? 0) + 1;
+      });
+    });
+  }
+  const genres = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([genre, count]) => ({ genre, count }));
+  return { genres, artistNames: res.items.slice(0, 5).map((a) => a.name) };
+}
+
+/** Audio DNA for all three ranges, so the trend and overlay charts can draw together. */
+async function loadAllMetrics(token: string): Promise<AllMetrics> {
+  const entries = await Promise.all(
+    RANGES.map(async ({ key }) => {
+      const res = await getTopTracks(token, key, 30);
+      return [key, await buildTasteMetrics(res.items)] as const;
+    }),
+  );
+  return Object.fromEntries(entries) as AllMetrics;
+}
+
+function MoodTooltip({ active, payload }: { active?: boolean; payload?: any[] }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0].payload as TrackPoint;
+  return (
+    <div className="bg-elevated rounded-lg border border-white/10 px-3 py-2 text-xs shadow-lg">
+      <p className="text-cream font-semibold">{p.name}</p>
+      <p className="text-muted">{p.artist}</p>
+      <p className="text-muted mt-1">
+        Energy {Math.round(p.energy)} · Positivity {Math.round(p.positivity)}
+      </p>
+    </div>
+  );
+}
+
+/* ---------- Chart components: each suspends on its resource ---------- */
+
+function GenreChart({ res }: { res: Resource<GenreData> }) {
+  const { genres } = res.read();
+  if (genres.length === 0) {
+    return (
+      <p className="text-muted py-10 text-center text-sm">
+        Not enough genre data yet — keep listening and check back.
+      </p>
+    );
+  }
+  return (
+    <div className="h-80 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={genres} layout="vertical" margin={{ left: 8, right: 16 }}>
+          <XAxis type="number" hide />
+          <YAxis
+            type="category"
+            dataKey="genre"
+            width={120}
+            tick={{ fill: '#a7a7a7', fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <Bar dataKey="count" radius={[0, 6, 6, 0]}>
+            {genres.map((_, i) => (
+              <Cell key={i} fill={GREEN_SHADES[i % GREEN_SHADES.length]} />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function MoodMap({ res, range }: { res: Resource<AllMetrics>; range: TimeRange }) {
+  const metrics = res.read()[range];
+  const data = useMemo(
+    () =>
+      metrics.points.map((p) => ({
+        ...p,
+        x: p.energy,
+        y: p.positivity,
+        z: Math.max(p.popularity, 5),
+      })),
+    [metrics],
+  );
+  return (
+    <div className="h-80 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <ScatterChart margin={{ top: 8, right: 16, bottom: 24, left: 8 }}>
+          <CartesianGrid stroke="#282828" strokeDasharray="3 3" />
+          <XAxis
+            type="number"
+            dataKey="x"
+            domain={[0, 100]}
+            name="Energy"
+            tick={{ fill: '#a7a7a7', fontSize: 11 }}
+            label={{
+              value: 'Energy →',
+              position: 'insideBottom',
+              offset: -12,
+              fill: '#a7a7a7',
+              fontSize: 11,
+            }}
+          />
+          <YAxis
+            type="number"
+            dataKey="y"
+            domain={[0, 100]}
+            name="Positivity"
+            tick={{ fill: '#a7a7a7', fontSize: 11 }}
+            label={{
+              value: 'Positivity →',
+              angle: -90,
+              position: 'insideLeft',
+              fill: '#a7a7a7',
+              fontSize: 11,
+            }}
+          />
+          <ZAxis type="number" dataKey="z" range={[30, 240]} />
+          <Tooltip cursor={{ strokeDasharray: '3 3' }} content={<MoodTooltip />} />
+          <Scatter data={data} fill="#1ed760" fillOpacity={0.6} />
+        </ScatterChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function OverlayRadar({ res, range }: { res: Resource<AllMetrics>; range: TimeRange }) {
+  const all = res.read();
+  const data = FEATURES.map(({ key, label }) => ({
+    stat: label,
+    current: all[range].averages[key],
+    allTime: all.long_term.averages[key],
+  }));
+  return (
+    <div className="h-80 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <RadarChart data={data} outerRadius="72%">
+          <PolarGrid stroke="#282828" />
+          <PolarAngleAxis dataKey="stat" tick={{ fill: '#a7a7a7', fontSize: 11 }} />
+          <Radar
+            name="All time"
+            dataKey="allTime"
+            stroke={AMBER}
+            fill={AMBER}
+            fillOpacity={0.15}
+          />
+          <Radar
+            name={rangeLabel(range)}
+            dataKey="current"
+            stroke="#1ed760"
+            fill="#1ed760"
+            fillOpacity={0.35}
+          />
+          <Legend wrapperStyle={{ fontSize: 12, color: '#a7a7a7' }} />
+        </RadarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function TrendLines({ res }: { res: Resource<AllMetrics> }) {
+  const all = res.read();
+  const data = RANGES.map(({ key, short }) => ({
+    name: short,
+    Energy: all[key].averages.energy,
+    Dance: all[key].averages.dance,
+    Positivity: all[key].averages.positivity,
+    Acoustic: all[key].averages.acoustic,
+  }));
+  return (
+    <div className="h-80 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data} margin={{ top: 8, right: 16, bottom: 8, left: 0 }}>
+          <CartesianGrid stroke="#282828" strokeDasharray="3 3" />
+          <XAxis dataKey="name" tick={{ fill: '#a7a7a7', fontSize: 11 }} />
+          <YAxis domain={[0, 100]} tick={{ fill: '#a7a7a7', fontSize: 11 }} />
+          <Tooltip />
+          <Legend wrapperStyle={{ fontSize: 12, color: '#a7a7a7' }} />
+          <Line
+            type="monotone"
+            dataKey="Energy"
+            stroke="#1ed760"
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+          />
+          <Line
+            type="monotone"
+            dataKey="Dance"
+            stroke={AMBER}
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+          />
+          <Line
+            type="monotone"
+            dataKey="Positivity"
+            stroke={BLUE}
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+          />
+          <Line
+            type="monotone"
+            dataKey="Acoustic"
+            stroke={PINK}
+            strokeWidth={2.5}
+            dot={{ r: 3 }}
+          />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Archetype banner and Share button. Reads both resources, so it only appears once its data is ready. */
+function ArchetypeBanner({
+  metrics,
+  genres,
+  range,
+}: {
+  metrics: Resource<AllMetrics>;
+  genres: Resource<GenreData>;
+  range: TimeRange;
+}) {
+  const [shareOpen, setShareOpen] = useState(false);
+  const averages = metrics.read()[range].averages;
+  const { genres: genreList, artistNames } = genres.read();
+  const archetype = archetypeFor(averages);
+  const shareData: ShareCardData = {
+    rangeLabel: rangeLabel(range),
+    archetype,
+    genres: genreList,
+    artists: artistNames,
+    averages,
+  };
+
+  return (
+    <>
+      <div className="border-accent/30 bg-accent/5 flex flex-col justify-between gap-4 rounded-2xl border p-6 backdrop-blur sm:flex-row sm:items-center">
+        <div className="flex items-center gap-4">
+          <div className="bg-accent flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-black">
+            <Sparkles className="h-6 w-6" />
+          </div>
+          <div>
+            <span className="text-accent text-xs font-semibold tracking-[0.1em] uppercase">
+              Sonic Archetype
+            </span>
+            <h3 className="font-display text-cream text-lg font-bold">
+              {archetype.title}
+            </h3>
+            <p className="text-muted mt-0.5 text-xs">{archetype.desc}</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShareOpen(true)}
+          className="bg-elevated text-cream hover:border-accent/40 hover:text-accent inline-flex items-center gap-2 self-start rounded-xl border border-white/10 px-3.5 py-2 text-xs font-semibold transition-colors sm:self-center"
+        >
+          <Share2 className="h-3.5 w-3.5" />
+          <span>Share Summary</span>
+        </button>
+      </div>
+      {shareOpen && (
+        <TasteShareModal data={shareData} onClose={() => setShareOpen(false)} />
+      )}
+    </>
+  );
+}
+
+function BannerSkeleton() {
+  return (
+    <div className="bg-panel/40 h-24 w-full animate-pulse rounded-2xl border border-white/8" />
+  );
+}
+
+/* ---------- Page ---------- */
 
 export default function TasteProfilePage() {
   const { token } = useSpotifyToken();
@@ -44,140 +363,22 @@ export default function TasteProfilePage() {
   const defaultRange = useUserStore((s) => s.preferences.defaultTimeRange);
   const setDefaultTimeRange = useUserStore((s) => s.setDefaultTimeRange);
   const [range, setRange] = useState<TimeRange>(defaultRange);
-  const [genreData, setGenreData] = useState<{ genre: string; count: number }[] | null>(
-    null,
+
+  // Created once per token, so all three time ranges load together.
+  const metricsRes = useMemo(
+    () => (token ? createResource(loadAllMetrics(token)) : null),
+    [token],
   );
-  const [radarData, setRadarData] = useState<{ stat: string; value: number }[] | null>(
-    null,
+  // Re-created per range. Suspense shows the fallback for new ranges only.
+  const genresRes = useMemo(
+    () => (token ? createResource(loadGenres(token, range)) : null),
+    [token, range],
   );
-  const [featuresUnavailable, setFeaturesUnavailable] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    if (!token) return;
-    setGenreData(null);
-    setRadarData(null);
-    setFeaturesUnavailable(false);
-    setError(null);
-
-    getTopArtists(token, range, 50)
-      .then(async (res) => {
-        // Spotify has deprecated artist genres and often returns them empty,
-        // so count Spotify genres where present and fill gaps with Last.fm tags.
-        const counts: Record<string, number> = {};
-        const missing: string[] = [];
-        res.items.forEach((artist) => {
-          if (artist.genres?.length) {
-            artist.genres.forEach((g) => {
-              counts[g] = (counts[g] ?? 0) + 1;
-            });
-          } else {
-            missing.push(artist.name);
-          }
-        });
-        if (missing.length) {
-          const lastFmTags = await Promise.all(
-            missing.slice(0, 25).map((name) => getArtistTopTags(name)),
-          );
-          lastFmTags.forEach((tags) => {
-            tags.slice(0, 5).forEach((t) => {
-              counts[t.name] = (counts[t.name] ?? 0) + 1;
-            });
-          });
-        }
-        const top = Object.entries(counts)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 8)
-          .map(([genre, count]) => ({ genre, count }));
-        setGenreData(top);
-      })
-      .catch((e) => setError(e.message));
-
-    getTopTracks(token, range, 30)
-      .then(async (res) => {
-        const ids = res.items.map((t) => t.id);
-        const { audio_features } = await getSeveralAudioFeatures(token, ids);
-        const valid = audio_features.filter(Boolean) as NonNullable<
-          (typeof audio_features)[number]
-        >[];
-        if (valid.length === 0) {
-          setFeaturesUnavailable(true);
-          return;
-        }
-        const avg = FEATURE_KEYS.map(({ key, label }) => ({
-          stat: label,
-          value: Math.round(
-            (valid.reduce((sum, f) => sum + (f as any)[key], 0) / valid.length) * 100,
-          ),
-        }));
-        setRadarData(avg);
-      })
-      .catch((e) => {
-        if (e instanceof SpotifyApiError && (e.status === 403 || e.status === 404)) {
-          setFeaturesUnavailable(true);
-        } else {
-          setError(e.message);
-        }
-      });
-  }, [token, range]);
-
-  // Compute sonic archetype
-  const archetype = useMemo(() => {
-    if (!radarData || radarData.length === 0) return null;
-    const energy = radarData.find((d) => d.stat === 'Energy')?.value ?? 50;
-    const dance = radarData.find((d) => d.stat === 'Dance')?.value ?? 50;
-    const acoustic = radarData.find((d) => d.stat === 'Acoustic')?.value ?? 50;
-    const positivity = radarData.find((d) => d.stat === 'Positivity')?.value ?? 50;
-
-    if (energy > 65 && dance > 60) {
-      return {
-        title: 'High-Octane Party Catalyst',
-        desc: 'Your listening is dominated by electrifying grooves, high BPMs, and dance-floor anthems.',
-      };
-    }
-    if (acoustic > 50) {
-      return {
-        title: 'Organic & Introspective Connoisseur',
-        desc: 'You gravitate toward unplugged acoustic textures, vocal depth, and raw emotional resonance.',
-      };
-    }
-    if (positivity > 65) {
-      return {
-        title: 'Radiant Mood Uplifter',
-        desc: 'Your catalog leans heavily into sunny harmonics, vibrant melodies, and infectious optimism.',
-      };
-    }
-    if (energy < 40 && positivity < 45) {
-      return {
-        title: 'Nocturnal Melodic Dreamer',
-        desc: 'You appreciate dark, atmospheric soundscapes, moody chords, and deep immersive production.',
-      };
-    }
-    return {
-      title: 'Eclectic Sonic Explorer',
-      desc: 'A versatile ear that balances high-intensity bangers with nuanced, rhythmic diversity.',
-    };
-  }, [radarData]);
-
-  const handleCopySummary = () => {
-    if (!genreData || !genreData.length) return;
-    const topGenreList = genreData
-      .slice(0, 3)
-      .map((g) => g.genre)
-      .join(', ');
-    const rangeName =
-      range === 'short_term'
-        ? 'Last 4 Weeks'
-        : range === 'medium_term'
-          ? 'Last 6 Months'
-          : 'All Time';
-    const text = `🎧 My Sonalyze Taste Profile (${rangeName}):\n• Top Genres: ${topGenreList}\n${
-      archetype ? `• Sonic Archetype: ${archetype.title}\n` : ''
-    }Generated with Sonalyze`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const changeRange = (r: TimeRange) => {
+    // Transition: keep the current charts on screen until the new range is ready.
+    startTransition(() => setRange(r));
+    setDefaultTimeRange(r);
   };
 
   return (
@@ -185,145 +386,93 @@ export default function TasteProfilePage() {
       <PageHeader
         eyebrow="Analysis"
         title="Taste profile"
-        description="Your genre spread and sonic tendencies, analyzed from your top artists and audio features."
-        action={
-          <TimeRangeTabs
-            value={range}
-            onChange={(r) => {
-              setRange(r);
-              setDefaultTimeRange(r);
-            }}
-          />
-        }
+        description="Your genre spread and sonic tendencies, analyzed from your top artists and tracks."
+        action={<TimeRangeTabs value={range} onChange={changeRange} />}
       />
 
-      {error && <ErrorState message="Couldn't build your taste profile." hint={error} />}
-
-      {/* Archetype banner */}
-      {archetype && (
-        <div className="border-accent/30 bg-accent/5 flex flex-col justify-between gap-4 rounded-2xl border p-6 backdrop-blur sm:flex-row sm:items-center">
-          <div className="flex items-center gap-4">
-            <div className="bg-accent flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-black">
-              <Sparkles className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-accent text-xs font-semibold tracking-[0.1em] uppercase">
-                  Sonic Archetype
-                </span>
-              </div>
-              <h3 className="font-display text-cream text-lg font-bold">
-                {archetype.title}
-              </h3>
-              <p className="text-muted mt-0.5 text-xs">{archetype.desc}</p>
-            </div>
-          </div>
-          <button
-            onClick={handleCopySummary}
-            className="bg-elevated text-cream hover:border-accent/40 hover:text-accent inline-flex items-center gap-2 self-start rounded-xl border border-white/10 px-3.5 py-2 text-xs font-semibold transition-colors sm:self-center"
-          >
-            {copied ? (
-              <>
-                <Check className="text-accent h-3.5 w-3.5" />
-                <span>Copied!</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="h-3.5 w-3.5" />
-                <span>Share Summary</span>
-              </>
-            )}
-          </button>
-        </div>
+      {metricsRes && genresRes ? (
+        <Suspense fallback={<BannerSkeleton />}>
+          <ArchetypeBanner metrics={metricsRes} genres={genresRes} range={range} />
+        </Suspense>
+      ) : (
+        <BannerSkeleton />
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Top Genres Bar Chart */}
+        {/* Top genres */}
         <div className="bg-panel/40 rounded-2xl border border-white/8 p-6 shadow-sm">
           <h2 className="font-display text-cream mb-4 flex items-center justify-between text-sm font-semibold tracking-tight">
             <span>Top genres</span>
-            {genreData && genreData.length > 0 && (
-              <span className="text-subtle text-xs font-normal">
-                Ranked by artist frequency
-              </span>
-            )}
-          </h2>
-          {!genreData && !error && <LoadingState label="Analyzing top genres" />}
-          {genreData && genreData.length > 0 && (
-            <div className="h-80 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={genreData}
-                  layout="vertical"
-                  margin={{ left: 8, right: 16 }}
-                >
-                  <XAxis type="number" hide />
-                  <YAxis
-                    type="category"
-                    dataKey="genre"
-                    width={120}
-                    tick={{ fill: '#a7a7a7', fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Bar dataKey="count" radius={[0, 6, 6, 0]}>
-                    {genreData.map((_, i) => (
-                      <Cell key={i} fill={GREEN_SHADES[i % GREEN_SHADES.length]} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-          {genreData && genreData.length === 0 && (
-            <p className="text-muted py-10 text-center text-sm">
-              Not enough genre data yet — keep listening and check back.
-            </p>
-          )}
-        </div>
-
-        {/* Average Sound Radar Chart */}
-        <div className="bg-panel/40 rounded-2xl border border-white/8 p-6 shadow-sm">
-          <h2 className="font-display text-cream mb-4 flex items-center justify-between text-sm font-semibold tracking-tight">
-            <span>Audio DNA fingerprint</span>
             <span className="text-subtle text-xs font-normal">
-              Averaged across top tracks
+              Ranked by artist frequency
             </span>
           </h2>
-          {featuresUnavailable && (
-            <div className="space-y-2 py-12 text-center">
-              <Activity className="text-subtle mx-auto h-6 w-6" />
-              <p className="text-cream text-sm font-medium">
-                Audio feature data is currently restricted by Spotify Developer tier.
-              </p>
-              <p className="text-muted mx-auto max-w-xs text-xs">
-                If your Spotify App has extended API access, radar metrics will populate
-                automatically.
-              </p>
-            </div>
-          )}
-          {!radarData && !featuresUnavailable && !error && (
-            <LoadingState label="Computing audio feature averages" />
-          )}
-          {radarData && (
-            <div className="h-80 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RadarChart data={radarData} outerRadius="75%">
-                  <PolarGrid stroke="#282828" />
-                  <PolarAngleAxis
-                    dataKey="stat"
-                    tick={{ fill: '#a7a7a7', fontSize: 11 }}
-                  />
-                  <Radar
-                    dataKey="value"
-                    stroke="#1ed760"
-                    fill="#1ed760"
-                    fillOpacity={0.35}
-                  />
-                </RadarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <ChartBoundary label="Analyzing top genres">
+            {genresRes ? (
+              <GenreChart res={genresRes} />
+            ) : (
+              <ChartSkeleton label="Analyzing top genres" />
+            )}
+          </ChartBoundary>
+        </div>
+
+        {/* D: Mood map */}
+        <div className="bg-panel/40 rounded-2xl border border-white/8 p-6 shadow-sm">
+          <h2 className="font-display text-cream mb-1 flex items-center justify-between text-sm font-semibold tracking-tight">
+            <span>Mood map</span>
+            <span className="text-subtle text-xs font-normal">
+              Estimated · {rangeLabel(range)}
+            </span>
+          </h2>
+          <p className="text-muted mb-3 text-xs">
+            Each dot is a top track. Across: energy. Up: positivity. Bigger dots are more
+            popular.
+          </p>
+          <ChartBoundary label="Mapping your tracks">
+            {metricsRes ? (
+              <MoodMap res={metricsRes} range={range} />
+            ) : (
+              <ChartSkeleton label="Mapping your tracks" />
+            )}
+          </ChartBoundary>
+        </div>
+
+        {/* B: Overlay radar */}
+        <div className="bg-panel/40 rounded-2xl border border-white/8 p-6 shadow-sm">
+          <h2 className="font-display text-cream mb-1 flex items-center justify-between text-sm font-semibold tracking-tight">
+            <span>Audio DNA: now vs all time</span>
+            <span className="text-subtle text-xs font-normal">Estimated</span>
+          </h2>
+          <p className="text-muted mb-3 text-xs">
+            {range === 'long_term'
+              ? 'You are viewing all time, so both shapes match. Pick a shorter range to compare.'
+              : `${rangeLabel(range)} against your all-time profile.`}
+          </p>
+          <ChartBoundary label="Computing audio feature averages">
+            {metricsRes ? (
+              <OverlayRadar res={metricsRes} range={range} />
+            ) : (
+              <ChartSkeleton label="Computing audio feature averages" />
+            )}
+          </ChartBoundary>
+        </div>
+
+        {/* E: Trends */}
+        <div className="bg-panel/40 rounded-2xl border border-white/8 p-6 shadow-sm">
+          <h2 className="font-display text-cream mb-1 flex items-center justify-between text-sm font-semibold tracking-tight">
+            <span>Trends over time</span>
+            <span className="text-subtle text-xs font-normal">Estimated</span>
+          </h2>
+          <p className="text-muted mb-3 text-xs">
+            Average of each feature across the three time ranges.
+          </p>
+          <ChartBoundary label="Loading time ranges">
+            {metricsRes ? (
+              <TrendLines res={metricsRes} />
+            ) : (
+              <ChartSkeleton label="Loading time ranges" />
+            )}
+          </ChartBoundary>
         </div>
       </div>
     </div>
