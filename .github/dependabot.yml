@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: '/'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # Mandatory licensing/security dependency. Must stay pinned to 0.18.1 and
+      # is changed only by a human decision (see AGENTS.md).
+      - dependency-name: '@shelbyb/daywalker-sdk'
+
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
