@@ -8,9 +8,10 @@ integrity of `main`.
 1. **No direct commits to `main`.** All changes land through a pull request.
 2. **Every commit must be signed** and verified by GitHub (SSH or GPG signing).
    Configure signing with [GitHub's guide](https://docs.github.com/en/authentication/managing-commit-signature-verification).
-3. **Humans are the authors.** AI tools may assist with work, but they must not be
-   listed as an author, committer, or `Co-authored-by` on any commit or pull request.
-   Contributors are fully accountable for the code they submit.
+3. **The owner is the only contributor.** No AI tool may appear as an author, committer,
+   or `Co-authored-by` on any commit or pull request, including Claude, Junie, Cursor,
+   Gemini, Copilot, Codex, ChatGPT, and Devin. Bot accounts such as `dependabot[bot]` are allowed.
+   AI tools may assist, but the owner is accountable for all code.
 4. **Pull requests need passing checks.** The `build-and-test` and `commit-policy`
    checks must be green before merge.
 5. **Keep the Daywalker SDK intact.** `@shelbyb/daywalker-sdk` must stay pinned to

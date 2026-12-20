@@ -5,6 +5,7 @@ name: Commit policy
 #   2. No AI/assistant authorship: author and committer must not be
 #      Claude/Anthropic identities.
 #   3. No AI co-author or session trailers in commit messages.
+#   Bot accounts such as dependabot[bot] are allowed.
 
 on:
   pull_request:
@@ -36,6 +37,8 @@ jobs:
       - name: Validate each commit
         run: |
           set -uo pipefail
+          AI_WORDS='claude|anthropic|cursor|gemini|junie|copilot|openai|chatgpt|codex|devin|aider'
+          AI_NAMES="${AI_WORDS}|noreply@anthropic"
           fail=0
           while IFS= read -r row; do
             sha=$(jq -r '.sha' <<<"$row")
@@ -53,13 +56,13 @@ jobs:
             fi
 
             for id in "$author_name" "$author_email" "$committer_name" "$committer_email"; do
-              if grep -qiE 'claude|anthropic|noreply@anthropic' <<<"$id"; then
+              if grep -qiE "$AI_NAMES" <<<"$id"; then
                 echo "::error::Commit ${short} lists an AI identity as author/committer: ${id}"
                 fail=1
               fi
             done
 
-            if grep -qiE '^(co-authored-by|generated-by|claude-session):.*(claude|anthropic)|^claude-session:|claude\.ai/code/session_' <<<"$message"; then
+            if grep -qiE "^(co-authored-by|generated-by|claude-session):.*($AI_WORDS)|^claude-session:|claude\.ai/code/session_" <<<"$message"; then
               echo "::error::Commit ${short} contains an AI co-author or session trailer"
               fail=1
             fi
