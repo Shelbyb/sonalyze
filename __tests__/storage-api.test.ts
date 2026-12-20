@@ -20,7 +20,6 @@ const result = { rows: [] as any[] };
 chain.then = (res: any) => res(result.rows);
 vi.mock('@/lib/db/client', () => ({
   getDb: () => chain,
-  getReadDb: () => chain,
   isDbReachable: async () => true,
 }));
 

@@ -33,7 +33,6 @@ export async function assertServiceAuthorized(): Promise<void> {
 
 const globalForDb = globalThis as unknown as {
   __sonalyzeDb?: Db;
-  __sonalyzeReadDb?: Db;
 };
 
 function connect(url: string): Db {
@@ -53,18 +52,6 @@ export function getDb(): Db | null {
   if (!url) return null;
   if (!globalForDb.__sonalyzeDb) globalForDb.__sonalyzeDb = connect(url);
   return globalForDb.__sonalyzeDb;
-}
-
-/**
- * Read-only replica connection (DATABASE_READ_URL). Falls back to the primary
- * when no replica is configured. Use only for reads that tolerate replica lag.
- */
-export function getReadDb(): Db | null {
-  assertServiceAuthorized();
-  const url = process.env.DATABASE_READ_URL;
-  if (!url) return getDb();
-  if (!globalForDb.__sonalyzeReadDb) globalForDb.__sonalyzeReadDb = connect(url);
-  return globalForDb.__sonalyzeReadDb;
 }
 
 export async function isDbReachable(): Promise<boolean> {
