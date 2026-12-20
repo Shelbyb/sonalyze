@@ -62,8 +62,10 @@ export class LastFmUnavailableError extends Error {
   code?: number;
   constructor(failure: LastFmFailure) {
     super(
-      `Last.fm refused the request (${failure.code ?? 'HTTP error'}: ${failure.message}). ` +
-        'The configured LASTFM_API_KEY must belong to a Last.fm account that is allowed to use the API.',
+      failure.code === undefined
+        ? `Last.fm request failed: ${failure.message}`
+        : `Last.fm refused the request (${failure.code}: ${failure.message}). ` +
+            'The configured LASTFM_API_KEY must belong to a Last.fm account that is allowed to use the API.',
     );
     this.name = 'LastFmUnavailableError';
     this.code = failure.code;
@@ -79,6 +81,16 @@ async function lastFmFetch<T>(
   ttlMs = 15 * 60 * 1000,
 ): Promise<T | null> {
   const apiKey = getApiKey();
+  if (!apiKey) {
+    // Without a key Last.fm answers "missing a required parameter", which is misleading.
+    lastFailure = {
+      method: String(params.method),
+      message:
+        'No Last.fm API key in this build. Set NEXT_PUBLIC_LASTFM_API_KEY (and LASTFM_API_KEY for the server) and rebuild.',
+    };
+    console.warn('[lastfm] request skipped', lastFailure);
+    return null;
+  }
   const searchParams = new URLSearchParams({
     ...params,
     api_key: apiKey,
