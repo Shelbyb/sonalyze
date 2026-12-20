@@ -9,4 +9,3 @@ build
 package-lock.json
 *.tsbuildinfo
 next-env.d.ts
-README.md
