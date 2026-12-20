@@ -20,7 +20,8 @@ integrity of `main`.
 
 - Repository maintainers may merge their own pull requests once checks pass.
 - Force-pushes and branch deletion on `main` are blocked.
-- Use squash or rebase merges so history stays linear.
+- Pull requests are merged with **squash merge only**, so `main` stays linear and
+  GitHub signs the resulting commit.
 
 ## Dependency updates
 
@@ -37,3 +38,15 @@ npm run validate
 ```
 
 The pre-commit hook in `.githooks/` runs typecheck, lint, format, and tests.
+
+## Applying repository protection
+
+The `main` branch ruleset is kept in `.github/rulesets/protect-main.json`. A repository
+admin applies it with:
+
+```bash
+gh api -X POST repos/Shelbyb/sonalyze/rulesets --input .github/rulesets/protect-main.json
+```
+
+Add the `commit-policy` status check to that ruleset after the policy pull request has
+merged, so the check exists on `main` and on every open pull request.
