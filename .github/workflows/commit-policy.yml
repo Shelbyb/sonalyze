@@ -1,0 +1,72 @@
+name: Commit policy
+
+# Enforces repository policy on every commit in a pull request:
+#   1. Commits must be cryptographically signed and verified by GitHub.
+#   2. No AI/assistant authorship: author and committer must not be
+#      Claude/Anthropic identities.
+#   3. No AI co-author or session trailers in commit messages.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  commit-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch pull request commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/pulls/${PR}/commits?per_page=100" \
+            | jq -s 'add // []' > commits.json
+          echo "Commits in PR #${PR}: $(jq 'length' commits.json)"
+          if [ "$(jq 'length' commits.json)" -eq 0 ]; then
+            echo "::error::No commits found for PR #${PR}"
+            exit 1
+          fi
+
+      - name: Validate each commit
+        run: |
+          set -uo pipefail
+          fail=0
+          while IFS= read -r row; do
+            sha=$(jq -r '.sha' <<<"$row")
+            author_name=$(jq -r '.commit.author.name // ""' <<<"$row")
+            author_email=$(jq -r '.commit.author.email // ""' <<<"$row")
+            committer_name=$(jq -r '.commit.committer.name // ""' <<<"$row")
+            committer_email=$(jq -r '.commit.committer.email // ""' <<<"$row")
+            verified=$(jq -r '.commit.verification.verified' <<<"$row")
+            message=$(jq -r '.commit.message' <<<"$row")
+            short=${sha:0:10}
+
+            if [ "$verified" != "true" ]; then
+              echo "::error::Commit ${short} is not signed/verified by GitHub (reason: $(jq -r '.commit.verification.reason' <<<"$row"))"
+              fail=1
+            fi
+
+            for id in "$author_name" "$author_email" "$committer_name" "$committer_email"; do
+              if grep -qiE 'claude|anthropic|noreply@anthropic' <<<"$id"; then
+                echo "::error::Commit ${short} lists an AI identity as author/committer: ${id}"
+                fail=1
+              fi
+            done
+
+            if grep -qiE '^(co-authored-by|generated-by|claude-session):.*(claude|anthropic)|^claude-session:|claude\.ai/code/session_' <<<"$message"; then
+              echo "::error::Commit ${short} contains an AI co-author or session trailer"
+              fail=1
+            fi
+          done < <(jq -c '.[]' commits.json)
+
+          if [ "$fail" -ne 0 ]; then
+            echo "Commit policy violated. See CONTRIBUTING.md."
+            exit 1
+          fi
+          echo "All commits satisfy the commit policy."
