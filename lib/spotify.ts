@@ -377,23 +377,63 @@ export const getPlaylistTracks = async (
   }
 };
 
+/**
+ * Spotify has moved playlist writes to /me/playlists and /playlists/{id}/items.
+ * Try the current paths first and fall back to the older ones if they are refused.
+ */
+const WRITE_FALLBACK_STATUSES = new Set([403, 404, 405]);
+
+async function withEndpointFallback<T>(
+  primary: () => Promise<T>,
+  fallback: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await primary();
+  } catch (err) {
+    if (err instanceof SpotifyApiError && WRITE_FALLBACK_STATUSES.has(err.status)) {
+      return fallback();
+    }
+    throw err;
+  }
+}
+
 export const createPlaylist = (
   token: string,
   userId: string,
   name: string,
   description: string,
   isPublic: boolean,
-): Promise<SpotifyPlaylist> =>
-  spotifyFetch<SpotifyPlaylist>(token, `/users/${userId}/playlists`, {
-    method: 'POST',
-    body: JSON.stringify({ name, description, public: isPublic }),
-  });
+): Promise<SpotifyPlaylist> => {
+  const body = JSON.stringify({ name, description, public: isPublic });
+  return withEndpointFallback(
+    () => spotifyFetch<SpotifyPlaylist>(token, `/me/playlists`, { method: 'POST', body }),
+    () =>
+      spotifyFetch<SpotifyPlaylist>(token, `/users/${userId}/playlists`, {
+        method: 'POST',
+        body,
+      }),
+  );
+};
 
-export const addTracksToPlaylist = (token: string, playlistId: string, uris: string[]) =>
-  spotifyFetch<{ snapshot_id: string }>(token, `/playlists/${playlistId}/tracks`, {
-    method: 'POST',
-    body: JSON.stringify({ uris }),
-  });
+export const addTracksToPlaylist = (
+  token: string,
+  playlistId: string,
+  uris: string[],
+) => {
+  const body = JSON.stringify({ uris });
+  return withEndpointFallback(
+    () =>
+      spotifyFetch<{ snapshot_id: string }>(token, `/playlists/${playlistId}/items`, {
+        method: 'POST',
+        body,
+      }),
+    () =>
+      spotifyFetch<{ snapshot_id: string }>(token, `/playlists/${playlistId}/tracks`, {
+        method: 'POST',
+        body,
+      }),
+  );
+};
 
 export const createPlaylistWithTracks = async (
   token: string,
