@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const where = trackId
     ? and(eq(trackTags.spotifyId, ctx.spotifyId), eq(trackTags.trackId, trackId))
     : eq(trackTags.spotifyId, ctx.spotifyId);
-  const rows = await ctx.readDb.select().from(trackTags).where(where);
+  const rows = await ctx.db.select().from(trackTags).where(where);
   return NextResponse.json({
     tags: rows.map((r) => ({ trackId: r.trackId, tag: r.tag })),
   });

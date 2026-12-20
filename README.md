@@ -206,23 +206,22 @@ APP_URL=https://<your_domain_url>
 
 ### Environment Variables Reference
 
-| Variable                     | Required       | Scope                | Details                                                                                                                                                      |
-| ---------------------------- | -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SPOTIFY_CLIENT_ID`          | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Spotify Developer Application Client ID.                                                                                                      |
-| `SPOTIFY_CLIENT_SECRET`      | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Spotify Developer Application Client Secret.                                                                                                  |
-| `NEXTAUTH_SECRET`            | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Cryptographic secret used to sign and encrypt JWT cookies (`openssl rand -base64 48`). Rotating it invalidates existing sessions.             |
-| `NEXTAUTH_URL`               | ✅ Yes         | `RUN_AND_BUILD_TIME` | Canonical authentication URL (`https://localhost:3000` locally, `${APP_URL}` in production).                                                                 |
-| `DAYWALKER_API_KEY`          | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Daywalker service API token (`srv_live_...`, or `enc:v1:` encrypted).                                                                         |
-| `LASTFM_API_KEY`             | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) API key. Dedicated Last.fm API Key for music discovery and recommendation fallback (defaults to built-in shared key).                    |
-| `NEXT_PUBLIC_LASTFM_API_KEY` | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) Last.fm API key for client-side requests (defaults to built-in shared key). Inlined into the client bundle at build time.                |
-| `DAYWALKER_SIGNING_KEY`      | ⚠️ Recommended | `RUN_TIME`           | 🔒 **Secret.** Ed25519 PKCS#8 key used to sign outbound validate requests with RFC 9421 / RFC 9530 HTTP Message Signatures.                                  |
-| `DAYWALKER_KEY_ID`           | ➖ Optional    | `RUN_TIME`           | RFC 7638 JWK thumbprint or key identifier registered in Daywalker Auth.                                                                                      |
-| `DAYWALKER_PUBLIC_KEY`       | ➖ Optional    | `RUN_TIME`           | Optional Daywalker public key / JWK for zero-egress offline JWT token lease verification.                                                                    |
-| `APP_URL`                    | ➖ Optional    | `RUN_TIME`           | Public origin (`https://sonalyze.daywalker.dev`). Used as the signing domain.                                                                                |
-| `STORAGE_MODE`               | ➖ Optional    | `RUN_TIME`           | `browser` (default) or `postgres`. When unset, Postgres is used automatically if `DATABASE_URL` is set.                                                      |
-| `DATABASE_URL`               | ➖ Optional    | `RUN_TIME`           | 🔒 **Secret.** Postgres connection string (`postgres://user:pass@host:5432/db`). Enables database storage.                                                   |
-| `DATABASE_READ_URL`          | ➖ Optional    | `RUN_TIME`           | 🔒 **Secret.** Read-only replica connection string. History and tag reads use it; writes always use `DATABASE_URL`. Falls back to `DATABASE_URL` when unset. |
-| `NODE_ENV`                   | ➖ Optional    | `RUN_AND_BUILD_TIME` | Application environment mode (`production` / `development`).                                                                                                 |
+| Variable                     | Required       | Scope                | Details                                                                                                                                          |
+| ---------------------------- | -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SPOTIFY_CLIENT_ID`          | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Spotify Developer Application Client ID.                                                                                          |
+| `SPOTIFY_CLIENT_SECRET`      | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Spotify Developer Application Client Secret.                                                                                      |
+| `NEXTAUTH_SECRET`            | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Cryptographic secret used to sign and encrypt JWT cookies (`openssl rand -base64 48`). Rotating it invalidates existing sessions. |
+| `NEXTAUTH_URL`               | ✅ Yes         | `RUN_AND_BUILD_TIME` | Canonical authentication URL (`https://localhost:3000` locally, `${APP_URL}` in production).                                                     |
+| `DAYWALKER_API_KEY`          | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Daywalker service API token (`srv_live_...`, or `enc:v1:` encrypted).                                                             |
+| `LASTFM_API_KEY`             | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) API key. Dedicated Last.fm API Key for music discovery and recommendation fallback (defaults to built-in shared key).        |
+| `NEXT_PUBLIC_LASTFM_API_KEY` | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) Last.fm API key for client-side requests (defaults to built-in shared key). Inlined into the client bundle at build time.    |
+| `DAYWALKER_SIGNING_KEY`      | ⚠️ Recommended | `RUN_TIME`           | 🔒 **Secret.** Ed25519 PKCS#8 key used to sign outbound validate requests with RFC 9421 / RFC 9530 HTTP Message Signatures.                      |
+| `DAYWALKER_KEY_ID`           | ➖ Optional    | `RUN_TIME`           | RFC 7638 JWK thumbprint or key identifier registered in Daywalker Auth.                                                                          |
+| `DAYWALKER_PUBLIC_KEY`       | ➖ Optional    | `RUN_TIME`           | Optional Daywalker public key / JWK for zero-egress offline JWT token lease verification.                                                        |
+| `APP_URL`                    | ➖ Optional    | `RUN_TIME`           | Public origin (`https://sonalyze.daywalker.dev`). Used as the signing domain.                                                                    |
+| `STORAGE_MODE`               | ➖ Optional    | `RUN_TIME`           | `browser` (default) or `postgres`. When unset, Postgres is used automatically if `DATABASE_URL` is set.                                          |
+| `DATABASE_URL`               | ➖ Optional    | `RUN_TIME`           | 🔒 **Secret.** Postgres connection string (`postgres://user:pass@host:5432/db`). Enables database storage.                                       |
+| `NODE_ENV`                   | ➖ Optional    | `RUN_AND_BUILD_TIME` | Application environment mode (`production` / `development`).                                                                                     |
 
 **Legend**
 
@@ -286,8 +285,8 @@ Notes:
 - If `DATABASE_URL` is set but the database is unreachable, the app falls back to browser mode instead of crashing.
 - Spotify tokens are never stored in the database. Rows are keyed by Spotify user id.
 - Existing `localStorage` data is not imported automatically. Preferences sync from the database after the first login.
-- Set `DATABASE_READ_URL` to route read-heavy queries (history, tags) to a read-only replica. Preferences and all writes stay on the primary to avoid replica lag.
-- Use a dedicated database and a dedicated user for Sonalyze only, and use that same user for `DATABASE_URL` and `DATABASE_READ_URL`. Never commit connection strings or hostnames.
+- Sonalyze uses a single connection string, `DATABASE_URL`, for all reads and writes. There is no read replica or connection pooler in the current setup, so the app connects directly to the primary.
+- Use a dedicated database and a dedicated user for Sonalyze only. Never commit connection strings or hostnames.
 - Set `STORAGE_MODE=browser` to force browser mode even when `DATABASE_URL` is set.
 
 ---
@@ -455,7 +454,7 @@ docker compose up --build
 docker compose --profile postgres up --build
 ```
 
-The image entrypoint runs `scripts/migrate.mjs` only when `DATABASE_URL` is set, then starts `server.js`. For DigitalOcean, see the commented optional `DATABASE_URL` and `databases` blocks in [`.do/app.yaml`](./.do/app.yaml) and [`.do/deploy.template.yaml`](./.do/deploy.template.yaml).
+The image entrypoint runs `scripts/migrate.mjs` only when `DATABASE_URL` is set, then starts `server.js`. For DigitalOcean, see the commented optional `DATABASE_URL` and `databases` blocks in [`.do/deploy.template.yaml`](./.do/deploy.template.yaml).
 
 ---
 
