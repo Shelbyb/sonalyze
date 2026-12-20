@@ -21,8 +21,8 @@ export interface LastFmTag {
 }
 
 const LASTFM_BASE = 'https://ws.audioscrobbler.com/2.0/';
-// Default public developer key with fallback
-const DEFAULT_KEY = 'REDACTED_LASTFM_KEY';
+// No built-in key: set LASTFM_API_KEY / NEXT_PUBLIC_LASTFM_API_KEY in the deployment.
+const DEFAULT_KEY = '';
 
 function getApiKey(): string {
   if (typeof process !== 'undefined' && process.env) {
