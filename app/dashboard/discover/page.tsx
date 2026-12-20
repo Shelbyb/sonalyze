@@ -1,17 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Wand2, CheckCircle2, ExternalLink, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Wand2, CheckCircle2, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import {
   getUserPlaylists,
   getPlaylistTracks,
-  getRecommendations,
   createPlaylist,
   addTracksToPlaylist,
   getMe,
   searchTracks,
   getTopTracks,
 } from '@/lib/spotify';
+import { generateMix, type SeedTrack } from '@/lib/playlist-generator';
 import type { SpotifyPlaylist, SpotifyTrack } from '@/types/spotify';
 import PageHeader from '@/components/PageHeader';
 import { LoadingState, ErrorState } from '@/components/StateViews';
@@ -19,14 +19,61 @@ import TrackRow from '@/components/TrackRow';
 import { useSpotifyToken } from '@/hooks';
 
 type Stage = 'pick' | 'tuning' | 'results' | 'saved';
+type SeedMode = 'playlist' | 'song';
+
+const MIX_SIZE = 25;
+
+/** Seed tracks from a playlist, falling back to a catalog search, then the user's top tracks. */
+async function loadPlaylistSeeds(
+  token: string,
+  playlistId: string,
+  playlistName: string | undefined,
+): Promise<SpotifyTrack[]> {
+  let items: SpotifyTrack[] = [];
+
+  try {
+    const { items: rows } = await getPlaylistTracks(token, playlistId, 40);
+    items = (rows || [])
+      .map((r) => r?.track)
+      .filter((t): t is SpotifyTrack => Boolean(t?.id));
+  } catch {
+    // Restricted playlists (e.g. Spotify editorial) can 403; fall through
+  }
+
+  if (items.length === 0 && playlistName) {
+    try {
+      const res = await searchTracks(token, playlistName, 20);
+      items = (res?.tracks?.items || []).filter((t) => Boolean(t?.id));
+    } catch {
+      // Continue to next fallback
+    }
+  }
+
+  if (items.length === 0) {
+    try {
+      const res = await getTopTracks(token, 'short_term', 20);
+      items = (res?.items || []).filter((t) => Boolean(t?.id));
+    } catch {
+      // Ignore
+    }
+  }
+
+  return items;
+}
 
 export default function DiscoverPage() {
   const { token } = useSpotifyToken();
 
   const [stage, setStage] = useState<Stage>('pick');
+  const [seedMode, setSeedMode] = useState<SeedMode>('playlist');
   const [playlists, setPlaylists] = useState<SpotifyPlaylist[] | null>(null);
   const [selectedPlaylist, setSelectedPlaylist] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+
+  const [songQuery, setSongQuery] = useState('');
+  const [songResults, setSongResults] = useState<SpotifyTrack[]>([]);
+  const [searchingSongs, setSearchingSongs] = useState(false);
+  const [selectedSong, setSelectedSong] = useState<SpotifyTrack | null>(null);
 
   const [energy, setEnergy] = useState(0.6);
   const [valence, setValence] = useState(0.6);
@@ -34,6 +81,7 @@ export default function DiscoverPage() {
 
   const [loadingRecs, setLoadingRecs] = useState(false);
   const [recommendations, setRecommendations] = useState<SpotifyTrack[]>([]);
+  const [mixTags, setMixTags] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const [playlistName, setPlaylistName] = useState('');
@@ -48,88 +96,83 @@ export default function DiscoverPage() {
       .catch((e) => setError(e.message));
   }, [token]);
 
+  async function searchSongs(e?: FormEvent) {
+    e?.preventDefault();
+    if (!token || !songQuery.trim()) return;
+    setSearchingSongs(true);
+    setError(null);
+    try {
+      const res = await searchTracks(token, songQuery.trim(), 6);
+      setSongResults((res?.tracks?.items || []).filter((t) => Boolean(t?.id)));
+    } catch (err: any) {
+      setError(err.message || 'Song search failed.');
+    } finally {
+      setSearchingSongs(false);
+    }
+  }
+
   async function generate() {
-    if (!token || !selectedPlaylist) return;
+    if (!token) return;
     setLoadingRecs(true);
     setError(null);
     try {
-      const seedPlaylist = playlists?.find((p) => p.id === selectedPlaylist);
-      let playableItems: { track: SpotifyTrack }[] = [];
+      let seedName: string;
+      let seeds: SeedTrack[];
 
-      try {
-        const { items } = await getPlaylistTracks(token, selectedPlaylist, 40);
-        playableItems = (items || []).filter((i) => Boolean(i?.track?.id));
-      } catch {
-        // Continue to fallbacks if direct playlist tracks are inaccessible (e.g. 403 on curated playlists)
-      }
-
-      // If playlist tracks are empty or restricted (e.g., 403 on Spotify editorial/curated playlists),
-      // search Spotify catalog using the playlist's title as query
-      if (playableItems.length === 0 && seedPlaylist?.name) {
-        try {
-          const searchRes = await searchTracks(token, seedPlaylist.name, 20);
-          playableItems = (searchRes?.tracks?.items || [])
-            .filter((t) => Boolean(t?.id))
-            .map((t) => ({ track: t }));
-        } catch {
-          // Continue to next fallback
+      if (seedMode === 'song') {
+        if (!selectedSong) return;
+        seedName = selectedSong.name;
+        seeds = [
+          {
+            name: selectedSong.name,
+            artist: selectedSong.artists?.[0]?.name ?? '',
+            spotifyId: selectedSong.id,
+          },
+        ];
+      } else {
+        const seedPlaylist = playlists?.find((p) => p.id === selectedPlaylist);
+        seedName = seedPlaylist?.name ?? 'My mix';
+        const playable = await loadPlaylistSeeds(
+          token,
+          selectedPlaylist,
+          seedPlaylist?.name,
+        );
+        if (playable.length === 0) {
+          setError('That playlist has no playable tracks to use as a seed.');
+          return;
         }
+        seeds = [...playable]
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 5)
+          .map((t) => ({
+            name: t.name,
+            artist: t.artists?.[0]?.name ?? '',
+            spotifyId: t.id,
+          }));
       }
 
-      // If still empty, fall back to user's top listening tracks as seed
-      if (playableItems.length === 0) {
-        try {
-          const topRes = await getTopTracks(token, 'short_term', 20);
-          playableItems = (topRes?.items || [])
-            .filter((t) => Boolean(t?.id))
-            .map((t) => ({ track: t }));
-        } catch {
-          // Ignore
-        }
-      }
-
-      if (playableItems.length === 0) {
-        setError('That playlist has no playable tracks to use as a seed.');
-        setLoadingRecs(false);
-        return;
-      }
-
-      const seedTracks = [...playableItems]
-        .sort(() => Math.random() - 0.5)
-        .slice(0, 5)
-        .map((i) => i.track);
-
-      const res = await getRecommendations(token, {
-        seedTracks: seedTracks.map((t) => t.id),
-        seedTrackObjects: seedTracks.map((t) => ({
-          name: t.name,
-          artist: t.artists?.[0]?.name ?? '',
-        })),
-        targetEnergy: energy,
-        targetValence: valence,
-        targetDanceability: danceability,
-        limit: 20,
+      const mix = await generateMix({
+        token,
+        seeds,
+        targets: { energy, valence, danceability },
+        limit: MIX_SIZE,
       });
 
-      const recTracks = res?.tracks || [];
-      if (recTracks.length === 0) {
+      if (mix.tracks.length === 0) {
         setError(
-          'No recommendations could be found for this playlist. Try another seed playlist.',
+          'No matches found for this seed and these settings. Try different sliders or another seed.',
         );
         return;
       }
 
-      setRecommendations(recTracks);
-      setSelected(new Set(recTracks.map((t) => t?.id).filter(Boolean)));
-
-      setPlaylistName(`${seedPlaylist?.name ?? 'My mix'} — Recommended`);
-      setPlaylistDesc(
-        `Generated by Sonalyze from "${seedPlaylist?.name ?? 'a playlist'}".`,
-      );
-
+      setRecommendations(mix.tracks);
+      setMixTags(mix.tags);
+      setSelected(new Set(mix.tracks.map((t) => t.id)));
+      setPlaylistName(`${seedName} — Mix`);
+      setPlaylistDesc(`Generated by Sonalyze from "${seedName}".`);
       setStage('results');
     } catch (e: any) {
-      setError(e.message || 'Failed to generate recommendations.');
+      setError(e.message || 'Failed to generate a playlist.');
     } finally {
       setLoadingRecs(false);
     }
@@ -177,18 +220,25 @@ export default function DiscoverPage() {
   function reset() {
     setStage('pick');
     setSelectedPlaylist('');
+    setSelectedSong(null);
+    setSongResults([]);
+    setSongQuery('');
     setRecommendations([]);
+    setMixTags([]);
     setSelected(new Set());
     setSavedUrl(null);
     setError(null);
   }
+
+  const canContinue =
+    seedMode === 'song' ? Boolean(selectedSong) : Boolean(selectedPlaylist);
 
   return (
     <div>
       <PageHeader
         eyebrow="Create"
         title="Playlist generator"
-        description="Pick one of your playlists as a starting point, tune the mood, and Sonalyze will suggest new tracks you can save straight to Spotify."
+        description="Start from a song or one of your playlists, tune the mood, and Sonalyze will build a new mix you can save straight to Spotify."
       />
 
       {error && <ErrorState message="Something went wrong." hint={error} />}
@@ -198,31 +248,92 @@ export default function DiscoverPage() {
           {!playlists && !error && <LoadingState label="Loading your playlists" />}
           {playlists && (
             <div className="bg-panel/40 space-y-6 rounded-2xl border border-white/8 p-6">
-              <div>
-                <label className="text-cream mb-2 block text-sm font-medium">
-                  Choose a seed playlist
-                </label>
-                <select
-                  value={selectedPlaylist}
-                  onChange={(e) => setSelectedPlaylist(e.target.value)}
-                  className="bg-elevated text-cream focus:border-accent w-full rounded-lg border border-white/10 px-4 py-2.5 text-sm focus:outline-none"
-                >
-                  <option value="">Select a playlist…</option>
-                  {playlists.map((p) => {
-                    const count = p.tracks?.total;
-                    const countLabel = count !== undefined ? ` (${count} tracks)` : '';
-                    return (
-                      <option key={p.id} value={p.id}>
-                        {p.name || 'Untitled Playlist'}
-                        {countLabel}
-                      </option>
-                    );
-                  })}
-                </select>
+              <div className="bg-elevated inline-flex rounded-full p-1 text-sm">
+                {(['playlist', 'song'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setSeedMode(mode)}
+                    className={`rounded-full px-4 py-1.5 font-medium transition-colors ${
+                      seedMode === mode
+                        ? 'bg-accent text-black'
+                        : 'text-muted hover:text-cream'
+                    }`}
+                  >
+                    {mode === 'playlist' ? 'From a playlist' : 'From a song'}
+                  </button>
+                ))}
               </div>
 
+              {seedMode === 'playlist' ? (
+                <div>
+                  <label className="text-cream mb-2 block text-sm font-medium">
+                    Choose a seed playlist
+                  </label>
+                  <select
+                    value={selectedPlaylist}
+                    onChange={(e) => setSelectedPlaylist(e.target.value)}
+                    className="bg-elevated text-cream focus:border-accent w-full rounded-lg border border-white/10 px-4 py-2.5 text-sm focus:outline-none"
+                  >
+                    <option value="">Select a playlist…</option>
+                    {playlists.map((p) => {
+                      const count = p.tracks?.total;
+                      const countLabel = count !== undefined ? ` (${count} tracks)` : '';
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.name || 'Untitled Playlist'}
+                          {countLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <form onSubmit={searchSongs} className="flex gap-2">
+                    <input
+                      value={songQuery}
+                      onChange={(e) => setSongQuery(e.target.value)}
+                      placeholder="Search for a song or artist"
+                      className="bg-elevated text-cream focus:border-accent w-full rounded-lg border border-white/10 px-4 py-2.5 text-sm focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={searchingSongs || !songQuery.trim()}
+                      className="text-cream inline-flex items-center gap-2 rounded-full border border-white/10 px-4 py-2 text-sm font-medium disabled:opacity-40"
+                    >
+                      <Search className="h-4 w-4" />
+                      {searchingSongs ? 'Searching…' : 'Search'}
+                    </button>
+                  </form>
+                  {songResults.length > 0 && (
+                    <div className="bg-elevated/40 rounded-xl p-1">
+                      {songResults.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setSelectedSong(t)}
+                          className={`flex w-full items-center rounded-lg px-3 py-1 text-left transition-colors ${
+                            selectedSong?.id === t.id
+                              ? 'bg-accent/15'
+                              : 'hover:bg-elevated/60'
+                          }`}
+                        >
+                          <TrackRow track={t} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selectedSong && (
+                    <p className="text-muted text-xs">
+                      Seed: {selectedSong.name} — {selectedSong.artists?.[0]?.name}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <button
-                disabled={!selectedPlaylist}
+                disabled={!canContinue}
                 onClick={() => setStage('tuning')}
                 className="bg-accent inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-black transition-transform hover:scale-[1.03] disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -270,14 +381,20 @@ export default function DiscoverPage() {
               className="bg-accent inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-black transition-transform hover:scale-[1.03] disabled:opacity-60"
             >
               <Wand2 className="h-4 w-4" />
-              {loadingRecs ? 'Generating…' : 'Generate recommendations'}
+              {loadingRecs ? 'Generating…' : 'Generate playlist'}
             </button>
           </div>
+          {loadingRecs && <LoadingState label="Finding tracks that fit this mood" />}
         </div>
       )}
 
       {stage === 'results' && (
         <div className="space-y-6">
+          <p className="text-muted max-w-xl text-xs">
+            Built from Last.fm similarity
+            {mixTags.length > 0 ? ` and the tags ${mixTags.join(', ')}` : ''}. Mood is
+            estimated from those tags, not Spotify audio analysis.
+          </p>
           <div className="bg-panel/40 rounded-2xl border border-white/8 p-2">
             {recommendations.map((t) => (
               <label
