@@ -22,6 +22,12 @@ RUN mkdir -p /app/public
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
+# App Platform passes RUN_AND_BUILD_TIME variables as build args. A value only
+# reaches `npm run build` if it is declared here. NEXT_PUBLIC_* is inlined into
+# the client bundle, so it must be declared. LASTFM_API_KEY is server-only and
+# is intentionally not declared, so it stays out of image history.
+ARG NEXT_PUBLIC_LASTFM_API_KEY
+
 RUN node scripts/check-daywalker.mjs && npm run build
 
 # Production image, copy all the files and run next
