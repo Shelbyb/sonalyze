@@ -7,6 +7,7 @@ import {
   SpotifyApiError,
 } from '@/lib/spotify';
 import { generateMix, moodFit } from '@/lib/playlist-generator';
+import { LastFmUnavailableError } from '@/lib/lastfm';
 
 const CALM_ARTIST = 'Calm Act';
 const LOUD_ARTIST = 'Loud Act';
@@ -146,6 +147,27 @@ describe('playlist generator (Last.fm based)', () => {
     expect(mix.tracks).toHaveLength(1);
     expect(mix.tracks[0].id).toBe('sp_shred');
     expect(mix.tags).toContain('ambient');
+  });
+
+  it('reports a Last.fm key rejection instead of returning no matches', async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (new URL(url).hostname === 'ws.audioscrobbler.com') {
+        return Promise.resolve({
+          ok: false,
+          status: 403,
+          json: async () => ({ error: 10, message: 'Invalid API key' }),
+        });
+      }
+      return Promise.reject(new Error(`Unhandled URL: ${url}`));
+    }) as unknown as typeof fetch;
+
+    await expect(
+      generateMix({
+        token: 'token',
+        seeds,
+        targets: { energy: 0.5, valence: 0.5, danceability: 0.5 },
+      }),
+    ).rejects.toBeInstanceOf(LastFmUnavailableError);
   });
 
   it('returns an empty mix when there are no seeds with names', async () => {
