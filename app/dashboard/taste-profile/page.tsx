@@ -25,6 +25,7 @@ import PageHeader from '@/components/PageHeader';
 import TimeRangeTabs from '@/components/TimeRangeTabs';
 import { LoadingState, ErrorState } from '@/components/StateViews';
 import { useSpotifyToken, useUserStore } from '@/hooks';
+import { getArtistTopTags } from '@/lib/lastfm';
 
 const GREEN_SHADES = ['#1ed760', '#1db954', '#17a34a', '#0f7a37', '#0a5c2a', '#083f1c'];
 
@@ -61,13 +62,30 @@ export default function TasteProfilePage() {
     setError(null);
 
     getTopArtists(token, range, 50)
-      .then((res) => {
+      .then(async (res) => {
+        // Spotify has deprecated artist genres and often returns them empty,
+        // so count Spotify genres where present and fill gaps with Last.fm tags.
         const counts: Record<string, number> = {};
+        const missing: string[] = [];
         res.items.forEach((artist) => {
-          artist.genres?.forEach((g) => {
-            counts[g] = (counts[g] ?? 0) + 1;
-          });
+          if (artist.genres?.length) {
+            artist.genres.forEach((g) => {
+              counts[g] = (counts[g] ?? 0) + 1;
+            });
+          } else {
+            missing.push(artist.name);
+          }
         });
+        if (missing.length) {
+          const lastFmTags = await Promise.all(
+            missing.slice(0, 25).map((name) => getArtistTopTags(name)),
+          );
+          lastFmTags.forEach((tags) => {
+            tags.slice(0, 5).forEach((t) => {
+              counts[t.name] = (counts[t.name] ?? 0) + 1;
+            });
+          });
+        }
         const top = Object.entries(counts)
           .sort((a, b) => b[1] - a[1])
           .slice(0, 8)
