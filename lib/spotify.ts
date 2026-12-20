@@ -204,13 +204,26 @@ export const searchTracks = (token: string, query: string, limit = 20) =>
     5 * 60 * 1000,
   );
 
+/**
+ * Spotify's search returns 400 for some punctuation and emoji in queries, so keep
+ * letters, numbers, spaces and a few separators. Bracketed suffixes such as
+ * "(Remix)" are dropped because they rarely match the catalog title.
+ */
+export function sanitizeSearchText(text: string): string {
+  return text
+    .replace(/[([].*?[)\]]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const searchTrack = async (
   token: string,
   trackName: string,
   artistName?: string,
 ): Promise<SpotifyTrack | null> => {
   if (!trackName) return null;
-  const cleanTrack = trackName.replace(/[([].*?[)\]]/g, '').trim();
+  const cleanTrack = sanitizeSearchText(trackName);
   const query = artistName ? `track:${cleanTrack} artist:${artistName}` : cleanTrack;
 
   try {

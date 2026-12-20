@@ -41,6 +41,35 @@ interface CacheEntry<T> {
 
 const cache = new Map<string, CacheEntry<unknown>>();
 
+/** Last failed call, so callers can tell "no similar tracks" apart from "Last.fm refused us". */
+export interface LastFmFailure {
+  method: string;
+  code?: number;
+  message: string;
+}
+
+let lastFailure: LastFmFailure | null = null;
+
+export function getLastFmFailure(): LastFmFailure | null {
+  return lastFailure;
+}
+
+export function clearLastFmFailure(): void {
+  lastFailure = null;
+}
+
+export class LastFmUnavailableError extends Error {
+  code?: number;
+  constructor(failure: LastFmFailure) {
+    super(
+      `Last.fm refused the request (${failure.code ?? 'HTTP error'}: ${failure.message}). ` +
+        'The configured LASTFM_API_KEY must belong to a Last.fm account that is allowed to use the API.',
+    );
+    this.name = 'LastFmUnavailableError';
+    this.code = failure.code;
+  }
+}
+
 export function clearLastFmCache(): void {
   cache.clear();
 }
@@ -71,11 +100,21 @@ async function lastFmFetch<T>(
       },
     });
 
-    if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as
+      (T & { error?: number; message?: string }) | null;
+
+    // Last.fm reports rejected keys and plan limits as HTTP 403 or as an error body.
+    if (!res.ok || (body && typeof body === 'object' && 'error' in body && body.error)) {
+      lastFailure = {
+        method: String(params.method),
+        code: typeof body?.error === 'number' ? body.error : undefined,
+        message: body?.message ?? `HTTP ${res.status}`,
+      };
+      console.warn('[lastfm] request failed', lastFailure);
       return null;
     }
 
-    const data = (await res.json()) as T;
+    const data = body as T;
     if (ttlMs > 0) {
       cache.set(cacheKey, {
         data,
@@ -83,7 +122,12 @@ async function lastFmFetch<T>(
       });
     }
     return data;
-  } catch {
+  } catch (err) {
+    lastFailure = {
+      method: String(params.method),
+      message: err instanceof Error ? err.message : 'network error',
+    };
+    console.warn('[lastfm] network error', lastFailure);
     return null;
   }
 }
