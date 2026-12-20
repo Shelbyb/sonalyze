@@ -460,7 +460,6 @@ The image entrypoint runs `scripts/migrate.mjs` only when `DATABASE_URL` is set,
 ---
 
 ## License
-
 This project is licensed under the **DevPulse Source-Available License** (source-available, not open source).
 It is free to view, self-host, and modify, but requires `@shelbyb/daywalker-sdk`
 for license verification and rate-limiting enforcement. See [LICENSE](./LICENSE) for details.
