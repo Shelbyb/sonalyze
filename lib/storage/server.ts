@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAuthSession } from '@/lib/getSession';
-import { getDb, getReadDb } from '@/lib/db/client';
+import { getDb } from '@/lib/db/client';
 
 export async function requireUserDb() {
   const session = await getAuthSession();
@@ -19,5 +19,5 @@ export async function requireUserDb() {
       ),
     } as const;
   }
-  return { spotifyId, db, readDb: getReadDb() ?? db } as const;
+  return { spotifyId, db } as const;
 }

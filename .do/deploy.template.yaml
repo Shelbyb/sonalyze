@@ -59,11 +59,6 @@ spec:
         #   value: ${db.DATABASE_URL}
         #   scope: RUN_TIME
         #   type: SECRET
-        # Optional read-only replica (reads use it, writes stay on the primary):
-        # - key: DATABASE_READ_URL
-        #   value: postgresql://${db.USERNAME}:${db.PASSWORD}@<replica-host>:${db.PORT}/${db.DATABASE}?sslmode=require
-        #   scope: RUN_TIME
-        #   type: SECRET
 
 # Optional managed Postgres (uncomment together with DATABASE_URL above):
 # databases:

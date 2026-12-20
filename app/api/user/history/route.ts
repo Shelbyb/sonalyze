@@ -20,7 +20,7 @@ export async function GET(request: Request) {
           eq(listeningSnapshots.timeRange, range),
         )
       : eq(listeningSnapshots.spotifyId, ctx.spotifyId);
-  const snapshots = await ctx.readDb
+  const snapshots = await ctx.db
     .select()
     .from(listeningSnapshots)
     .where(where)
