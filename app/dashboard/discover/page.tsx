@@ -12,6 +12,7 @@ import {
   getTopTracks,
 } from '@/lib/spotify';
 import { generateMix, type SeedTrack } from '@/lib/playlist-generator';
+import { sanitizeSearchText } from '@/lib/spotify';
 import type { SpotifyPlaylist, SpotifyTrack } from '@/types/spotify';
 import PageHeader from '@/components/PageHeader';
 import { LoadingState, ErrorState } from '@/components/StateViews';
@@ -42,7 +43,7 @@ async function loadPlaylistSeeds(
 
   if (items.length === 0 && playlistName) {
     try {
-      const res = await searchTracks(token, playlistName, 20);
+      const res = await searchTracks(token, sanitizeSearchText(playlistName), 20);
       items = (res?.tracks?.items || []).filter((t) => Boolean(t?.id));
     } catch {
       // Continue to next fallback
@@ -102,7 +103,7 @@ export default function DiscoverPage() {
     setSearchingSongs(true);
     setError(null);
     try {
-      const res = await searchTracks(token, songQuery.trim(), 6);
+      const res = await searchTracks(token, sanitizeSearchText(songQuery), 6);
       setSongResults((res?.tracks?.items || []).filter((t) => Boolean(t?.id)));
     } catch (err: any) {
       setError(err.message || 'Song search failed.');
