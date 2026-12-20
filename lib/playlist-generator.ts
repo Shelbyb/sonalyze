@@ -1,12 +1,15 @@
 import type { SpotifyTrack } from '@/types/spotify';
 import {
+  clearLastFmFailure,
   estimateAudioFeatures,
   getArtistTopTags,
   getArtistTopTracks,
+  getLastFmFailure,
   getSimilarArtists,
   getSimilarTracks,
   getTagTopTracks,
   getTrackTopTags,
+  LastFmUnavailableError,
   type LastFmTag,
   type LastFmTrack,
 } from '@/lib/lastfm';
@@ -92,7 +95,13 @@ export async function generateMix({
   limit = 25,
 }: GenerateMixOptions): Promise<GeneratedMix> {
   const seedList = seeds.filter((s) => s.name && s.artist).slice(0, MAX_SEEDS);
+  console.info('[playlist-generator] start', {
+    seeds: seedList.map((s) => `${s.artist} - ${s.name}`),
+    targets,
+    limit,
+  });
   if (seedList.length === 0) return { tracks: [], tags: [] };
+  clearLastFmFailure();
 
   const seedKeys = new Set(seedList.map((s) => keyOf(s.name, s.artist)));
   const seedArtists = [...new Set(seedList.map((s) => s.artist))];
@@ -155,7 +164,16 @@ export async function generateMix({
   const pool = [...candidates.values()]
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, MAX_CANDIDATES);
-  if (pool.length === 0) return { tracks: [], tags: topTags };
+  console.info('[playlist-generator] candidates', {
+    tags: topTags,
+    found: candidates.size,
+    pool: pool.length,
+  });
+  if (pool.length === 0) {
+    const failure = getLastFmFailure();
+    if (failure) throw new LastFmUnavailableError(failure);
+    return { tracks: [], tags: topTags };
+  }
 
   // 3. Estimate mood for each candidate from its artist's Last.fm tags
   //    (one lookup per artist keeps the request count down).
@@ -186,6 +204,7 @@ export async function generateMix({
   );
   const perArtist = new Map<string, number>();
   const tracks: SpotifyTrack[] = [];
+  let unmatched = 0;
 
   for (let i = 0; i < ranked.length && tracks.length < limit; i += RESOLVE_BATCH) {
     const batch = ranked.slice(i, i + RESOLVE_BATCH);
@@ -193,7 +212,11 @@ export async function generateMix({
       batch.map((c) => searchTrack(token, c.name, c.artist)),
     );
     for (const track of found) {
-      if (!track || seenIds.has(track.id)) continue;
+      if (!track) {
+        unmatched++;
+        continue;
+      }
+      if (seenIds.has(track.id)) continue;
       const artistKey = track.artists?.[0]?.name?.toLowerCase() ?? '';
       const count = perArtist.get(artistKey) ?? 0;
       if (count >= MAX_PER_ARTIST) continue;
@@ -203,6 +226,15 @@ export async function generateMix({
       if (tracks.length >= limit) break;
     }
   }
+
+  console.info('[playlist-generator] resolved', {
+    resolved: tracks.length,
+    unmatchedOnSpotify: unmatched,
+    topScores: ranked.slice(0, 3).map((c) => ({
+      track: `${c.artist} - ${c.name}`,
+      score: Number(c.score.toFixed(3)),
+    })),
+  });
 
   return { tracks, tags: topTags };
 }
