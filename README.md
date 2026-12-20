@@ -59,7 +59,7 @@ No database is required. By default Sonalyze runs in **browser storage mode**, w
 Before deploying you need the Spotify credentials (section 1), a Last.fm API key if desired (section 2), a Daywalker API key (section 3), and a registered signing key pair from `DAYWALKER_SIGNING_KEY` + `DAYWALKER_KEY_ID` (section 5). Fill in the secrets when prompted, then add the app's callback URL (`https://<your_app_domain>/api/auth/callback/spotify`) in the Spotify Developer Dashboard.
 
 - **DigitalOcean** uses [`.do/deploy.template.yaml`](./.do/deploy.template.yaml) and the `Dockerfile`. Fork the repo and edit `repo:` in the template to deploy your own copy.
-- **Vercel** uses [`vercel.json`](./vercel.json) (`npm ci`, then `npm run build`, which runs the Daywalker integrity check). After the first deploy, add `LASTFM_API_KEY` and `NEXT_PUBLIC_LASTFM_API_KEY` (plain values; the key is shared, not secret) if you want your own Last.fm quota. Set `NEXTAUTH_URL` and `APP_URL` to your production URL, and register the signing key for that domain. Vercel has no container entrypoint, so run `node scripts/migrate.mjs` yourself if you enable Postgres.
+- **Vercel** uses [`vercel.json`](./vercel.json) (`npm ci`, then `npm run build`, which runs the Daywalker integrity check). After the first deploy, add `LASTFM_API_KEY` and `NEXT_PUBLIC_LASTFM_API_KEY` as encrypted secrets with your own Last.fm API key. Last.fm requires the key owner's account to be allowed to use the API. Set `NEXTAUTH_URL` and `APP_URL` to your production URL, and register the signing key for that domain. Vercel has no container entrypoint, so run `node scripts/migrate.mjs` yourself if you enable Postgres.
 
 ---
 
@@ -130,7 +130,7 @@ To ensure maximum utility, high availability, and zero feature degradation for a
 3. **Native Spotify Integration**:
    - Generated recommendations can be exported straight into the user's personal Spotify library in 1 click via `createPlaylistWithTracks`.
 4. **Zero-Config Default & Dedicated Key Support**:
-   - An active fallback API key is built into `lib/lastfm.ts` with 15-minute in-memory caching. You can optionally supply your own `LASTFM_API_KEY` for isolated quotas.
+   - Last.fm calls use `LASTFM_API_KEY` (or `NEXT_PUBLIC_LASTFM_API_KEY`) with 15-minute in-memory caching. There is no built-in key; without one, Last.fm rejects requests and the playlist generator reports the error.
 
 ---
 
@@ -213,8 +213,8 @@ APP_URL=https://<your_domain_url>
 | `NEXTAUTH_SECRET`            | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Cryptographic secret used to sign and encrypt JWT cookies (`openssl rand -base64 48`). Rotating it invalidates existing sessions. |
 | `NEXTAUTH_URL`               | ✅ Yes         | `RUN_AND_BUILD_TIME` | Canonical authentication URL (`https://localhost:3000` locally, `${APP_URL}` in production).                                                     |
 | `DAYWALKER_API_KEY`          | ✅ Yes         | `RUN_TIME`           | 🔒 **Secret.** Daywalker service API token (`srv_live_...`, or `enc:v1:` encrypted).                                                             |
-| `LASTFM_API_KEY`             | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) API key. Dedicated Last.fm API Key for music discovery and recommendation fallback (defaults to built-in shared key).        |
-| `NEXT_PUBLIC_LASTFM_API_KEY` | ➖ Optional    | `RUN_AND_BUILD_TIME` | Shared (non-secret) Last.fm API key for client-side requests (defaults to built-in shared key). Inlined into the client bundle at build time.    |
+| `LASTFM_API_KEY`             | ➖ Optional    | `RUN_AND_BUILD_TIME` | Last.fm API key for music discovery and the playlist generator. Store as an encrypted secret; no built-in default.                          |
+| `NEXT_PUBLIC_LASTFM_API_KEY` | ➖ Optional    | `RUN_AND_BUILD_TIME` | Last.fm API key for client-side requests. Inlined into the client bundle at build time, so it is visible to browsers; use a key you can rotate. |
 | `DAYWALKER_SIGNING_KEY`      | ⚠️ Recommended | `RUN_TIME`           | 🔒 **Secret.** Ed25519 PKCS#8 key used to sign outbound validate requests with RFC 9421 / RFC 9530 HTTP Message Signatures.                      |
 | `DAYWALKER_KEY_ID`           | ➖ Optional    | `RUN_TIME`           | RFC 7638 JWK thumbprint or key identifier registered in Daywalker Auth.                                                                          |
 | `DAYWALKER_PUBLIC_KEY`       | ➖ Optional    | `RUN_TIME`           | Optional Daywalker public key / JWK for zero-egress offline JWT token lease verification.                                                        |
